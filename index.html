@@ -1,16 +1,8 @@
-const GAS_URL = 'https://script.google.com/macros/s/AKfycbxOBY3Ygxo1YxfEQOhjWGD45u0192tPt2ZyPIIGsJu3FSQRgU4KglgsWM2NPDEHVh8t/exec';
-async function callAPI(payload) {
-  const res = await fetch(GAS_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // text/plain mencegah error CORS di GAS
-    body: JSON.stringify(payload)
-  });
-  return res.json();
-}
 <!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Jurnal Harian ASN - e-Kinerja</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -229,6 +221,17 @@ async function callAPI(payload) {
   </div>
 
   <script>
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbxOBY3Ygxo1YxfEQOhjWGD45u0192tPt2ZyPIIGsJu3FSQRgU4KglgsWM2NPDEHVh8t/exec';
+
+    async function callAPI(payload) {
+      const res = await fetch(GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      return res.json();
+    }
+
     let currentUser = null;
     let appData = { rhk: [], jurnal: [], settings: {} };
     let recognition = null;
@@ -296,7 +299,7 @@ async function callAPI(payload) {
     }
 
     // AI RAPIKAN TEKS
-    function handleRefineAI() {
+    async function handleRefineAI() {
       const raw = document.getElementById('inpUraian').value.trim();
       if (!raw) {
         showToast('Isi atau rekam uraian aktivitas terlebih dahulu.', true);
@@ -306,30 +309,37 @@ async function callAPI(payload) {
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Merapikan...';
       btn.disabled = true;
 
-      google.script.run.withSuccessHandler(res => {
-        btn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Rapikan AI';
-        btn.disabled = false;
-        if (res.success) {
+      try {
+        const res = await callAPI({ action: 'refineWithAI', rawText: raw });
+        if (res && res.success) {
           document.getElementById('inpUraian').value = res.uraian;
           if (!document.getElementById('inpOutput').value && res.output) {
             document.getElementById('inpOutput').value = res.output;
           }
           showToast('Uraian berhasil dirapikan dengan AI!');
         } else {
-          showToast(res.message, true);
+          showToast((res && res.message) ? res.message : 'Gagal merapikan teks.', true);
         }
-      }).refineWithAI(raw);
+      } catch (err) {
+        showToast('Koneksi gagal: ' + err.message, true);
+      } finally {
+        btn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Rapikan AI';
+        btn.disabled = false;
+      }
     }
 
-    function handleLogin(e) {
+    async function handleLogin(e) {
       e.preventDefault();
       const btn = document.getElementById('btnLogin');
       btn.textContent = 'Memeriksa...';
       btn.disabled = true;
 
-      google.script.run.withSuccessHandler(res => {
-        btn.textContent = 'Masuk ke Aplikasi';
-        btn.disabled = false;
+      try {
+        const res = await callAPI({
+          action: 'login',
+          username: document.getElementById('loginUser').value,
+          password: document.getElementById('loginPass').value
+        });
         if (res.success) {
           currentUser = res.user;
           document.getElementById('loginPage').classList.add('hidden');
@@ -339,7 +349,12 @@ async function callAPI(payload) {
         } else {
           showToast(res.message, true);
         }
-      }).loginUser(document.getElementById('loginUser').value, document.getElementById('loginPass').value);
+      } catch (err) {
+        showToast('Gagal terhubung ke server: ' + err.message, true);
+      } finally {
+        btn.textContent = 'Masuk ke Aplikasi';
+        btn.disabled = false;
+      }
     }
 
     function logout() {
@@ -354,14 +369,17 @@ async function callAPI(payload) {
       document.getElementById(tabId).classList.remove('hidden');
     }
 
-    function loadData() {
-      google.script.run.withSuccessHandler(res => {
+    async function loadData() {
+      try {
+        const res = await callAPI({ action: 'getDashboardData', username: currentUser.username });
         appData = res;
         populateRhkOptions();
         renderRhkList();
         renderTable();
         populatePrintMeta();
-      }).getDashboardData(currentUser.username);
+      } catch (err) {
+        showToast('Gagal memuat data: ' + err.message, true);
+      }
     }
 
     function populateRhkOptions() {
@@ -420,10 +438,9 @@ async function callAPI(payload) {
       };
 
       const fileInput = document.getElementById('inpFile');
-      const sendToServer = (p) => {
-        google.script.run.withSuccessHandler(res => {
-          btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up mr-1"></i> Simpan Jurnal & Upload ke Drive';
-          btn.disabled = false;
+      const sendToServer = async (p) => {
+        try {
+          const res = await callAPI({ action: 'saveJurnal', payload: p });
           if (res.success) {
             showToast(res.message);
             document.getElementById('inpUraian').value = '';
@@ -433,7 +450,12 @@ async function callAPI(payload) {
           } else {
             showToast(res.message, true);
           }
-        }).saveJurnal(p);
+        } catch (err) {
+          showToast('Gagal menyimpan: ' + err.message, true);
+        } finally {
+          btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up mr-1"></i> Simpan Jurnal & Upload ke Drive';
+          btn.disabled = false;
+        }
       };
 
       if (fileInput.files.length > 0) {
@@ -515,26 +537,35 @@ async function callAPI(payload) {
       }).join('');
     }
 
-    function removeRow(id) {
+    async function removeRow(id) {
       if (!confirm('Hapus data jurnal ini?')) return;
-      google.script.run.withSuccessHandler(res => {
+      try {
+        const res = await callAPI({ action: 'deleteJurnal', id: id });
         showToast(res.message);
         loadData();
-      }).deleteJurnal(id);
+      } catch (err) {
+        showToast('Gagal menghapus: ' + err.message, true);
+      }
     }
 
-    function handleAddRhk(e) {
+    async function handleAddRhk(e) {
       e.preventDefault();
-      google.script.run.withSuccessHandler(res => {
+      try {
+        const res = await callAPI({
+          action: 'addRhk',
+          payload: {
+            id: document.getElementById('rhkId').value,
+            nama: document.getElementById('rhkNama').value,
+            indikator: document.getElementById('rhkIndikator').value,
+            target: document.getElementById('rhkTarget').value
+          }
+        });
         showToast(res.message);
         e.target.reset();
         loadData();
-      }).addRhk({
-        id: document.getElementById('rhkId').value,
-        nama: document.getElementById('rhkNama').value,
-        indikator: document.getElementById('rhkIndikator').value,
-        target: document.getElementById('rhkTarget').value
-      });
+      } catch (err) {
+        showToast('Gagal menambah RHK: ' + err.message, true);
+      }
     }
   </script>
 </body>
